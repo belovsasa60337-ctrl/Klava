@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>NEON RUN 3D</title>
+<style>
+@import url('https://fonts.googleapis.com/css2?family=Orbitron:wght@500;700;900&family=Inter:wght@400;600;800&display=swap');
+*{box-sizing:border-box}html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#050611;color:#fff;font-family:Inter,Arial,sans-serif}canvas{display:block}
+#hud{position:fixed;inset:0;pointer-events:none;padding:22px;display:flex;justify-content:space-between;align-items:flex-start}
+.brand{font:900 20px Orbitron,sans-serif;letter-spacing:3px;color:#75f7ff;text-shadow:0 0 18px #00d9ff}
+.stats{display:flex;gap:12px}.stat{background:#07101dcc;border:1px solid #35e9ff66;border-radius:12px;padding:10px 15px;min-width:94px;text-align:center;backdrop-filter:blur(8px)}.stat small{display:block;color:#9eb8ca;font-size:10px;letter-spacing:2px}.stat b{font:700 19px Orbitron;color:#fff}
+#overlay{position:fixed;inset:0;display:grid;place-items:center;background:radial-gradient(ellipse at center,#10163899,#03040bd9);z-index:5}
+.panel{width:min(92vw,520px);padding:38px 32px;text-align:center;background:linear-gradient(145deg,#10182bea,#080b18ed);border:1px solid #5deeff66;border-radius:22px;box-shadow:0 0 70px #00bfff22}
+h1{font:900 clamp(34px,8vw,60px) Orbitron;margin:0 0 8px;letter-spacing:2px;color:#fff;text-shadow:0 0 24px #00cfff}h1 span{color:#64f4ff}
+.sub{color:#a7bdd1;line-height:1.6;margin:12px auto 24px;max-width:390px}
+button{border:0;border-radius:12px;padding:15px 28px;background:linear-gradient(100deg,#00c9ff,#9a5cff);color:#fff;font:800 13px Orbitron;letter-spacing:1.5px;cursor:pointer;box-shadow:0 8px 30px #009dff44}button:active{transform:scale(.97)}
+.hint{font-size:11px;color:#71869c;margin-top:18px;line-height:1.8}
+#mobile{position:fixed;bottom:22px;left:0;right:0;display:none;justify-content:space-between;padding:0 22px;pointer-events:none}
+.pad{display:flex;gap:10px}.pad button{pointer-events:auto;width:58px;height:58px;padding:0;border-radius:50%;font-size:20px;background:#0b1c2acc;border:1px solid #5deeff88}
+@media(max-width:700px){#mobile{display:flex}.brand{font-size:14px}.stats{gap:6px}.stat{min-width:65px;padding:8px}.stat b{font-size:14px}.stat small{font-size:8px}#hud{padding:14px}}
+</style>
+</head>
+<body>
+<div id="hud"><div class="brand">NEON / RUN</div><div class="stats"><div class="stat"><small>SCORE</small><b id="score">00000</b></div><div class="stat"><small>BEST</small><b id="best">00000</b></div><div class="stat"><small>COINS</small><b id="coins">0</b></div></div></div>
+<div id="overlay"><div class="panel"><h1>NEON <span>RUN</span></h1><div class="sub" id="message">Город погрузился во тьму. Беги, уворачивайся от препятствий и собирай энергию.</div><button id="start">НАЧАТЬ ЗАБЕГ</button><div class="hint">A / D или ← / → — движение<br>SPACE / ↑ — прыжок · S / ↓ — подкат<br>На телефоне используй кнопки снизу</div></div></div>
+<div id="mobile"><div class="pad"><button data-act="left">←</button><button data-act="right">→</button></div><div class="pad"><button data-act="slide">↓</button><button data-act="jump">↑</button></div></div>
+<script type="module">
+import * as THREE from 'https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js';
+const scene=new THREE.Scene();scene.background=new THREE.Color(0x050611);scene.fog=new THREE.Fog(0x050611,24,115);
+const camera=new THREE.PerspectiveCamera(68,innerWidth/innerHeight,.1,180);camera.position.set(0,5.5,10);camera.lookAt(0,1,-7);
+const renderer=new THREE.WebGLRenderer({antialias:true});renderer.setPixelRatio(Math.min(devicePixelRatio,2));renderer.setSize(innerWidth,innerHeight);renderer.shadowMap.enabled=true;renderer.shadowMap.type=THREE.PCFSoftShadowMap;renderer.toneMapping=THREE.ACESFilmicToneMapping;renderer.toneMappingExposure=1.25;document.body.appendChild(renderer.domElement);
+scene.add(new THREE.HemisphereLight(0x8dbdff,0x151020,1.5));const key=new THREE.DirectionalLight(0x8defff,2.2);key.position.set(-5,12,7);key.castShadow=true;scene.add(key);
+const pink=new THREE.PointLight(0xff22bb,35,28);pink.position.set(8,5,-12);scene.add(pink);const blue=new THREE.PointLight(0x00bfff,30,30);blue.position.set(-8,5,-20);scene.add(blue);
+const mat=(c,em=0)=>new THREE.MeshStandardMaterial({color:c,emissive:c,emissiveIntensity:em,metalness:.55,roughness:.3});
+const floorMat=new THREE.MeshStandardMaterial({color:0x10172b,metalness:.65,roughness:.45});
+const floor=new THREE.Mesh(new THREE.PlaneGeometry(18,180),floorMat);floor.rotation.x=-Math.PI/2;floor.position.z=-48;floor.receiveShadow=true;scene.add(floor);
+const grid=new THREE.GridHelper(180,90,0x087b9d,0x12304d);grid.position.set(0,.015,-48);scene.add(grid);
+const lanes=[-3.2,0,3.2];let lane=1,score=0,coins=0,speed=19,alive=false,spawn=0,coinSpawn=0,worldTime=0,jumpV=0,sliding=0;
+const player=new THREE.Group();scene.add(player);player.position.set(0,0,3);
+const body=new THREE.Mesh(new THREE.CapsuleGeometry(.48,.95,6,10),mat(0x30dfff,.8));body.position.y=1.05;body.castShadow=true;player.add(body);
+const visor=new THREE.Mesh(new THREE.BoxGeometry(.62,.22,.12),mat(0x071323,.15));visor.position.set(0,1.55,-.39);player.add(visor);
+const stripe=new THREE.Mesh(new THREE.BoxGeometry(.12,.8,.55),mat(0xffffff,.8));stripe.position.set(0,1.05,.05);player.add(stripe);
+const ring=new THREE.Mesh(new THREE.TorusGeometry(.68,.045,8,32),mat(0x00eaff,1));ring.rotation.x=Math.PI/2;ring.position.y=.12;player.add(ring);
+const obstacles=[],pickups=[],decor=[];
+function box(w,h,d,m,x,y,z){const o=new THREE.Mesh(new THREE.BoxGeometry(w,h,d),m);o.position.set(x,y,z);o.castShadow=true;o.receiveShadow=true;scene.add(o);return o}
+function spawnObstacle(){const l=Math.floor(Math.random()*3),type=Math.random();let o;if(type<.25){o=box(2.1,.55,.9,mat(0xff287f,.8),lanes[l],.28,-62);o.userData={lane:l,type:'low',w:1.05}}else if(type<.55){o=box(1.7,2.8,.8,mat(0xff4a39,.65),lanes[l],1.4,-62);o.userData={lane:l,type:'high',w:.9}}else{o=box(1.5,1.5,1.1,mat(0x8c4dff,.9),lanes[l],.75,-62);o.userData={lane:l,type:'block',w:.85}}obstacles.push(o)}
+function spawnCoinLine(){const l=Math.floor(Math.random()*3);for(let i=0;i<5;i++){const c=new THREE.Mesh(new THREE.TorusGeometry(.32,.09,10,20),mat(0xffd84a,1.5));c.position.set(lanes[l],1.15,-48-i*2.2);c.rotation.y=Math.PI/2;c.userData={coin:true};scene.add(c);pickups.push(c)}}
+function makeCity(){for(let i=0;i<50;i++){let z=-i*4-5;for(const x of [-1,1]){let h=5+Math.random()*17,w=2+Math.random()*3;let b=box(w,h,2,mat(x<0?0x101f40:0x241239,.12),x* (10+Math.random()*3),h/2-0.1,z);decor.push(b);for(let y=1;y<h-1;y+=2.2){let win=box(.08,.55,.08,mat(Math.random()>.5?0x00bfff:0xff28ba,1.1),b.position.x+(x<0?w/2:-w/2),y,z+1.04);decor.push(win)}}}}
+makeCity();
+function reset(){obstacles.forEach(o=>scene.remove(o));pickups.forEach(o=>scene.remove(o));obstacles.length=0;pickups.length=0;lane=1;player.position.x=0;player.position.y=0;score=0;coins=0;speed=19;spawn=.4;coinSpawn=1.5;jumpV=0;sliding=0;body.scale.y=1;document.getElementById('score').textContent='00000';document.getElementById('coins').textContent='0'}
+function endGame(){alive=false;document.getElementById('message').textContent='Забег окончен. Счёт: '+Math.floor(score)+' · Монеты: '+coins+'. Город пока победил, но ненадолго.';document.getElementById('start').textContent='ЕЩЁ ОДИН ЗАБЕГ';document.getElementById('overlay').style.display='grid'}
+function start(){reset();alive=true;document.getElementById('overlay').style.display='none'}
+document.getElementById('start').addEventListener('click',start);
+function act(a){if(!alive)return;if(a==='left')lane=Math.max(0,lane-1);if(a==='right')lane=Math.min(2,lane+1);if(a==='jump'&&player.position.y<.03&&!sliding)jumpV=10.5;if(a==='slide'&&player.position.y<.03){sliding=.65;body.scale.y=.48}}
+addEventListener('keydown',e=>{if(['ArrowLeft','ArrowRight','ArrowUp','ArrowDown',' ','a','d','w','s'].includes(e.key))e.preventDefault();if(e.repeat)return;if(e.key==='ArrowLeft'||e.key==='a')act('left');if(e.key==='ArrowRight'||e.key==='d')act('right');if(e.key==='ArrowUp'||e.key==='w'||e.key===' ')act('jump');if(e.key==='ArrowDown'||e.key==='s')act('slide');if(e.key==='Enter'&&!alive)start()});
+document.querySelectorAll('[data-act]').forEach(b=>{b.addEventListener('pointerdown',e=>{e.preventDefault();act(b.dataset.act)})});
+let last=performance.now();function animate(now){requestAnimationFrame(animate);const dt=Math.min((now-last)/1000,.04);last=now;worldTime+=dt;
+if(alive){score+=dt*speed*2;speed=Math.min(37,19+score/650);spawn-=dt;coinSpawn-=dt;if(spawn<=0){spawn=Math.max(.48,1.25-(speed-19)*.025)+Math.random()*.3;spawnObstacle()}if(coinSpawn<=0){coinSpawn=4+Math.random()*2;spawnCoinLine()}
+player.position.x=THREE.MathUtils.lerp(player.position.x,lanes[lane],Math.min(1,dt*13));if(jumpV||player.position.y>0){player.position.y+=jumpV*dt;jumpV-=27*dt;if(player.position.y<0){player.position.y=0;jumpV=0}}
+if(sliding>0){sliding-=dt;if(sliding<=0)body.scale.y=1}
+body.rotation.z=Math.sin(worldTime*9)*.035;ring.rotation.z+=dt*2;
+for(let i=obstacles.length-1;i>=0;i--){let o=obstacles[i];o.position.z+=speed*dt;o.rotation.y+=dt*.5;if(o.position.z>12){scene.remove(o);obstacles.splice(i,1);continue}if(Math.abs(o.position.z-player.position.z)<1.05&&Math.abs(o.position.x-player.position.x)<o.userData.w+.48){let safe=o.userData.type==='low'?(player.position.y>1.0):(o.userData.type==='high'?sliding>0:player.position.y>1.35||sliding>0);if(!safe){endGame();break}}}
+for(let i=pickups.length-1;i>=0;i--){let c=pickups[i];c.position.z+=speed*dt;c.rotation.z+=dt*3;if(c.position.z>12){scene.remove(c);pickups.splice(i,1);continue}if(Math.abs(c.position.z-player.position.z)<1&&Math.abs(c.position.x-player.position.x)<1){coins++;score+=50;scene.remove(c);pickups.splice(i,1)}}
+document.getElementById('score').textContent=String(Math.floor(score)).padStart(5,'0');document.getElementById('coins').textContent=coins;let best=Number(localStorage.getItem('neon-best')||0);if(score>best){best=Math.floor(score);localStorage.setItem('neon-best',best)}document.getElementById('best').textContent=String(best).padStart(5,'0');
+}
+camera.position.x=THREE.MathUtils.lerp(camera.position.x,player.position.x*.22,dt*2);camera.lookAt(player.position.x*.12,1,-7);renderer.render(scene,camera)}
+document.getElementById('best').textContent=String(Number(localStorage.getItem('neon-best')||0)).padStart(5,'0');requestAnimationFrame(animate);
+addEventListener('resize',()=>{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight)});
+</script></body></html>
